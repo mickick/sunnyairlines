@@ -123,29 +123,16 @@
   <span style="background-color:#f5a623; padding:4px; margin-left:10px;">Premium</span>
 </div>
 
-<script>
+<script type="module">
   const DB_URL = 'https://cduvaqzdubttasqlwtmg.' + 'supa' + 'base' + '.co';
   const DB_KEY = 'sb_publishable_Pkmbe8_Xxfa_dK8AnbMyBA_oN8MV8SS';
-
-  async function dbGet(flugdatum, flugnummer) {
-    const url = DB_URL + '/rest/v1/bookings?select=sitzplatz,vorname,nachname&flugdatum=eq.' + encodeURIComponent(flugdatum) + '&flugnummer=eq.' + encodeURIComponent(flugnummer);
-    const res = await fetch(url, { headers: { 'apikey': DB_KEY, 'Authorization': 'Bearer ' + DB_KEY } });
-    if (!res.ok) throw new Error('Laden fehlgeschlagen: ' + res.status);
-    return await res.json();
-  }
-  async function dbInsert(payload) {
-    const res = await fetch(DB_URL + '/rest/v1/bookings', {
-      method: 'POST',
-      headers: { 'apikey': DB_KEY, 'Authorization': 'Bearer ' + DB_KEY, 'Content-Type': 'application/json', 'Prefer': 'return=representation' },
-      body: JSON.stringify(payload)
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      const err = new Error(data.message || 'Insert fehlgeschlagen');
-      err.code = data.code;
-      throw err;
-    }
-    return Array.isArray(data) ? data[0] : data;
+  let _db = null;
+  async function getDb() {
+    if (_db) return _db;
+    const libUrl = 'https://cdn.jsdelivr.net/npm/' + '@' + 'supa' + 'base' + '/supabase-js@2/+esm';
+    const mod = await import(libUrl);
+    _db = mod.createClient(DB_URL, DB_KEY);
+    return _db;
   }
 
   const sitzplan = document.getElementById('sitzplan');
@@ -215,7 +202,9 @@
     const datum = document.getElementById('flugdatum').value;
     if (!datum || flugnummer === '---') { erstelleSitzplan(); return; }
     try {
-      const data = await dbGet(datum, flugnummer);
+      const db = await getDb();
+      const { data, error } = await db.from('bookings').select('sitzplatz, vorname, nachname').eq('flugdatum', datum).eq('flugnummer', flugnummer);
+      if (error) throw error;
       buchungenAktuell = data || [];
       belegteSitze = new Set(buchungenAktuell.map(b => b.sitzplatz));
       erstelleSitzplan();
@@ -279,7 +268,7 @@
   document.getElementById('service').addEventListener('change', berechnePreis);
 
   let ladeStart = 0;
-  const LADE_MIN_ZEIT = 4000;
+  const LADE_MIN_ZEIT = 5200;
   function zeigeLadeanimation() {
     ladeStart = Date.now();
     const overlay = document.getElementById('ladeOverlay');
@@ -316,8 +305,10 @@
       preis: getPreisWert()
     };
 
-    const data = await dbInsert(payload);
+    const db = await getDb();
+    const { data, error } = await db.from('bookings').insert(payload).select().single();
     await versteckeLadeanimation();
+    if (error) throw error;
 
     document.getElementById('buchungsDetails').textContent =
 `Buchungs-ID: ${data.id}
@@ -353,4 +344,4 @@ Gesamtpreis: ${payload.preis} €`;
   <p>Dein Flug wird gebucht...</p>
 </div>
 </body>
-      </html>
+</html>
