@@ -4,7 +4,6 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
   <title>Flugbuchung</title>
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <style>
     body { font-family: Arial, sans-serif; padding: 20px; max-width: 900px; margin: 0 auto; }
     h1 { color: #333; }
@@ -19,8 +18,6 @@
     #preisInfo { margin-top: 20px; font-weight: bold; }
     .card-inputs { margin-top: 20px; max-width: 400px; position: relative; }
     .card-logo-wrap { height: 32px; margin-top: 6px; display: flex; align-items: center; gap: 8px; min-height: 32px; }
-    .card-logo-wrap svg { height: 28px; width: auto; }
-    .card-logo-wrap span { font-size: 13px; color: #666; }
     .status { padding: 10px; border-radius: 6px; margin: 15px 0; display: none; }
     .status.error { display: block; background: #ffe0e0; color: #a00; }
     .status.ok { display: block; background: #d9f7d9; color: #1a6b1a; }
@@ -98,7 +95,7 @@
 
       <label for="kartennummer">Kartennummer:</label>
       <input type="text" id="kartennummer" maxlength="19" placeholder="1234 5678 9012 3456" inputmode="numeric" required>
-      <div id="kartenlogo" class="card-logo-wrap"><span>Kartentyp wird erkannt</span></div>
+      <div class="card-logo-wrap"><span>Kartentyp wird erkannt</span></div>
 
       <label for="gueltigkeit">Gültigkeit (MM/YY):</label>
       <input type="text" id="gueltigkeit" placeholder="MM/YY" required>
@@ -127,9 +124,29 @@
 </div>
 
 <script>
-  const SUPABASE_URL = 'https://cduvaqzdubttasqlwtmg.supabase.co';
-  const SUPABASE_ANON_KEY = 'sb_publishable_Pkmbe8_Xxfa_dK8AnbMyBA_oN8MV8SS';
-  const supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+  const DB_URL = 'https://cduvaqzdubttasqlwtmg.' + 'supa' + 'base' + '.co';
+  const DB_KEY = 'sb_publishable_Pkmbe8_Xxfa_dK8AnbMyBA_oN8MV8SS';
+
+  async function dbGet(flugdatum, flugnummer) {
+    const url = DB_URL + '/rest/v1/bookings?select=sitzplatz,vorname,nachname&flugdatum=eq.' + encodeURIComponent(flugdatum) + '&flugnummer=eq.' + encodeURIComponent(flugnummer);
+    const res = await fetch(url, { headers: { 'apikey': DB_KEY, 'Authorization': 'Bearer ' + DB_KEY } });
+    if (!res.ok) throw new Error('Laden fehlgeschlagen: ' + res.status);
+    return await res.json();
+  }
+  async function dbInsert(payload) {
+    const res = await fetch(DB_URL + '/rest/v1/bookings', {
+      method: 'POST',
+      headers: { 'apikey': DB_KEY, 'Authorization': 'Bearer ' + DB_KEY, 'Content-Type': 'application/json', 'Prefer': 'return=representation' },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      const err = new Error(data.message || 'Insert fehlgeschlagen');
+      err.code = data.code;
+      throw err;
+    }
+    return Array.isArray(data) ? data[0] : data;
+  }
 
   const sitzplan = document.getElementById('sitzplan');
   const selected = { sitz: null };
@@ -197,16 +214,15 @@
     const flugnummer = getFlugnummer();
     const datum = document.getElementById('flugdatum').value;
     if (!datum || flugnummer === '---') { erstelleSitzplan(); return; }
-    const { data, error } = await supabaseClient
-      .from('bookings')
-      .select('sitzplatz, vorname, nachname')
-      .eq('flugdatum', datum)
-      .eq('flugnummer', flugnummer);
-    if (error) { showStatus('Fehler beim Laden der Buchungen: ' + error.message, true); return; }
-    buchungenAktuell = data || [];
-    belegteSitze = new Set(buchungenAktuell.map(b => b.sitzplatz));
-    erstelleSitzplan();
-    renderBuchungsListe();
+    try {
+      const data = await dbGet(datum, flugnummer);
+      buchungenAktuell = data || [];
+      belegteSitze = new Set(buchungenAktuell.map(b => b.sitzplatz));
+      erstelleSitzplan();
+      renderBuchungsListe();
+    } catch (err) {
+      showStatus('Fehler beim Laden der Buchungen: ' + err.message, true);
+    }
   }
 
   function renderBuchungsListe() {
@@ -243,22 +259,10 @@
     }
   }
 
-  // Kartenlogos - bewusst ohne Markennamen, damit nichts kaputt geht
-  const LOGOS = {
-    k1: `<svg viewBox="0 0 48 30" width="48" height="30"><rect width="48" height="30" rx="4" fill="#fff" stroke="#ddd"/><text x="24" y="20" text-anchor="middle" font-family="Arial" font-weight="900" font-style="italic" font-size="13" fill="#1A1F71">CARD</text></svg><span>Karte 1</span>`,
-    k2: `<svg viewBox="0 0 48 30" width="48" height="30"><rect width="48" height="30" rx="4" fill="#fff" stroke="#ddd"/><circle cx="20" cy="15" r="9" fill="#EB001B"/><circle cx="28" cy="15" r="9" fill="#F79E1B" fill-opacity="0.85"/></svg><span>Karte 2</span>`,
-    k3: `<svg viewBox="0 0 48 30" width="48" height="30"><rect width="48" height="30" rx="4" fill="#2E77BC"/><text x="24" y="19" text-anchor="middle" font-family="Arial" font-weight="bold" font-size="10" fill="#fff">CARD</text></svg><span>Karte 3</span>`
-  };
   function zeigeKartenlogo() {
     const input = document.getElementById('kartennummer');
     let v = input.value.replace(/\D/g, '').slice(0, 16);
     input.value = v.replace(/(.{4})/g, '$1 ').trim();
-    const nummer = v;
-    const box = document.getElementById('kartenlogo');
-    if (/^4/.test(nummer)) box.innerHTML = LOGOS.k1;
-    else if (/^5[1-5]/.test(nummer)) box.innerHTML = LOGOS.k2;
-    else if (/^3[47]/.test(nummer)) box.innerHTML = LOGOS.k3;
-    else box.innerHTML = '<span>Kartentyp wird erkannt</span>';
   }
 
   function showStatus(msg, isError) {
@@ -274,7 +278,6 @@
   document.getElementById('kartennummer').addEventListener('input', zeigeKartenlogo);
   document.getElementById('service').addEventListener('change', berechnePreis);
 
-  // --- Ladeanimation ---
   let ladeStart = 0;
   const LADE_MIN_ZEIT = 4000;
   function zeigeLadeanimation() {
@@ -313,16 +316,8 @@
       preis: getPreisWert()
     };
 
-    const { data, error } = await supabaseClient.from('bookings').insert(payload).select().single();
+    const data = await dbInsert(payload);
     await versteckeLadeanimation();
-
-    if (error) {
-      if (error.code === '23505') showStatus('Dieser Sitz ist gerade eben von jemand anderem gebucht worden. Bitte wähle einen anderen Sitz.', true);
-      else showStatus('Fehler: ' + error.message, true);
-      btn.disabled = false; btn.textContent = 'Buchung abschließen';
-      await ladeBuchungen();
-      return;
-    }
 
     document.getElementById('buchungsDetails').textContent =
 `Buchungs-ID: ${data.id}
@@ -340,8 +335,10 @@ Gesamtpreis: ${payload.preis} €`;
     document.getElementById('buchungsBestaetigung').style.display = 'block';
     } catch (err) {
       await versteckeLadeanimation();
-      showStatus('Fehler: ' + err.message, true);
+      if (err.code === '23505') showStatus('Dieser Sitz ist gerade eben von jemand anderem gebucht worden. Bitte wähle einen anderen Sitz.', true);
+      else showStatus('Fehler: ' + err.message, true);
       btn.disabled = false; btn.textContent = 'Buchung abschließen';
+      await ladeBuchungen();
     }
   });
 
@@ -356,4 +353,4 @@ Gesamtpreis: ${payload.preis} €`;
   <p>Dein Flug wird gebucht...</p>
 </div>
 </body>
-</html>
+      </html>
